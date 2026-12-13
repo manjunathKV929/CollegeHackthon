@@ -7,6 +7,8 @@ const CAMPUS_NAV_ITEMS: NavItem[] = [
   { href: "/opportunities", label: "Opportunities", icon: "briefcase" },
   { href: "/people", label: "People", icon: "users" },
   { href: "/notifications", label: "Notifications", icon: "bell" },
+  { href: "/teams", label: "Team Finder", icon: "users" },
+  { href: "/transcript", label: "Transcript", icon: "audit" },
   { href: "/profile", label: "Profile", icon: "settings" },
   { href: "/settings", label: "Privacy", icon: "audit" },
 ];

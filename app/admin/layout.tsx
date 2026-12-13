@@ -17,6 +17,7 @@ const ADMIN_NAV_ITEMS: NavItem[] = [
   { href: "/admin/moderation", label: "Moderation", icon: "audit" },
   { href: "/admin/members", label: "Members & Invites", icon: "users" },
   { href: "/admin/audit", label: "Audit Logs", icon: "audit" },
+  { href: "/admin/features", label: "Advanced Features", icon: "settings" },
   { href: "/home", label: "Back to Campus", icon: "home" },
 ];
 

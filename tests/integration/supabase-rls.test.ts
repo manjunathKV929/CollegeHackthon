@@ -372,6 +372,48 @@ describe("Live PostgreSQL RLS two-tenant isolation (College A vs College B)", ()
           .select("id")
           .eq("id", deletionRowA!.id);
         expect(deletionReadByB).toEqual([]);
+
+        // 13. Phase 8: Team Finder & Event Certificates cross-tenant RLS isolation
+        const { data: teamPostA } = await admin
+          .from("team_posts")
+          .insert({
+            college_id: COLLEGE_A_ID,
+            event_id: eventA!.id,
+            creator_id: userAId,
+            title: `Hackathon Team ${suffix}`,
+            description: "Looking for React & Supabase teammates",
+            needed_roles: ["Frontend", "Backend"],
+            max_team_size: 4,
+            status: "open",
+          })
+          .select("id")
+          .single();
+
+        const { data: teamReadByA2 } = await clientA2
+          .from("team_posts")
+          .select("id")
+          .eq("id", teamPostA!.id);
+        expect(teamReadByA2).toHaveLength(1);
+
+        const { data: teamReadByB } = await clientB
+          .from("team_posts")
+          .select("id")
+          .eq("id", teamPostA!.id);
+        expect(teamReadByB).toEqual([]);
+
+        const { error: joinByBError } = await clientB.from("team_join_requests").insert({
+          college_id: COLLEGE_A_ID,
+          team_post_id: teamPostA!.id,
+          applicant_id: userBId,
+          message: "Cross-tenant attempt",
+        });
+        expect(joinByBError).not.toBeNull();
+
+        const { data: certsReadByB } = await clientB
+          .from("event_certificates")
+          .select("id")
+          .eq("college_id", COLLEGE_A_ID);
+        expect(certsReadByB).toEqual([]);
       } finally {
         await admin.auth.admin.deleteUser(userA2Id);
       }
