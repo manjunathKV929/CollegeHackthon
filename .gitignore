@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js / build outputs
+.next/
+out/
+build/
+dist/
+coverage/
+
+# Environment files (never commit real secrets)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Logs and debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tsbuildinfo
+next-env.d.ts
+
+# Testing
+playwright-report/
+test-results/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+AI_RULES.md
+API_SPEC.md
+Architecture.md
+CONTRIBUTING.md
+DATABASE_SCHEMA.md
+Design.md
+MASTER_PROMPT.md
+Memory.md
+NETWORK_PROTOCOL.md
+Phases.md
+PRD.md
+README_DOCUMENTATION.md
+README.md
+ROADMAP.md
+Rules.md
+SECURITY_MODEL.md
+SYSTEM_ARCHITECTURE.md
+TEST_PLAN.md
+THREAT_MODEL.md
