@@ -106,11 +106,19 @@ export function CollegeSettingsPanel({
         body: JSON.stringify({
           domain: domainInput,
           action,
-          ...(action === "confirm_verification" ? { challengeToken: verifyTokenInput } : {}),
+          ...(action === "confirm_verification" && verifyTokenInput.trim()
+            ? { challengeToken: verifyTokenInput.trim() }
+            : {}),
         }),
       });
       const body = (await response.json()) as {
-        data?: { domain: string; status: string; challengeToken?: string };
+        data?: {
+          domain: string;
+          status: string;
+          challengeToken?: string;
+          dnsRecordHost?: string;
+          dnsRecordValue?: string;
+        };
         error?: { message?: string };
       };
       if (!response.ok || !body.data) {
@@ -120,17 +128,19 @@ export function CollegeSettingsPanel({
         });
         return;
       }
-      if (body.data.challengeToken) {
-        setChallengeOutput(body.data.challengeToken);
-        setVerifyTokenInput(body.data.challengeToken);
+      if (body.data.dnsRecordHost && body.data.dnsRecordValue) {
+        setChallengeOutput(
+          `Host: ${body.data.dnsRecordHost} | TXT Value: ${body.data.dnsRecordValue}`
+        );
+        setVerifyTokenInput(body.data.challengeToken ?? "");
         setDomainFeedback({
           tone: "success",
-          text: "Verification challenge generated. Confirm with the token below once DNS/ownership is verified.",
+          text: "DNS verification challenge generated. Publish the TXT record below, then click Confirm Verification.",
         });
       } else {
         setDomainFeedback({
           tone: "success",
-          text: `Domain ${body.data.domain} is now verified.`,
+          text: `Domain ${body.data.domain} is now verified via DNS.`,
         });
         setChallengeOutput(null);
       }
@@ -343,15 +353,15 @@ export function CollegeSettingsPanel({
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={domainBusy || !domainInput.trim() || !verifyTokenInput.trim()}
+                    disabled={domainBusy || !domainInput.trim()}
                     onClick={() => handleDomainAction("confirm_verification")}
                   >
-                    Confirm Verification
+                    Confirm DNS Verification
                   </Button>
                 </div>
                 {challengeOutput ? (
                   <p className="rounded-md bg-surface-muted p-2 font-mono text-xs break-all">
-                    Challenge token: {challengeOutput}
+                    {challengeOutput}
                   </p>
                 ) : null}
               </div>

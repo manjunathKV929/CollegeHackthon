@@ -6,18 +6,21 @@ export class ApiError extends Error {
   readonly code: ApiErrorCode;
   readonly status: number;
   readonly fields?: Record<string, string[]>;
+  readonly headers?: HeadersInit;
 
   constructor(options: {
     code: ApiErrorCode;
     message: string;
     status: number;
     fields?: Record<string, string[]>;
+    headers?: HeadersInit;
   }) {
     super(options.message);
     this.name = "ApiError";
     this.code = options.code;
     this.status = options.status;
     this.fields = options.fields;
+    this.headers = options.headers;
   }
 }
 
@@ -29,6 +32,7 @@ export function handleRouteError(error: unknown, requestId: string) {
       status: error.status,
       fields: error.fields,
       requestId,
+      headers: error.headers,
     });
   }
 

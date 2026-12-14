@@ -111,3 +111,40 @@ export function extractCollegeIdFromStoragePath(objectPath: string): string | nu
   }
   return firstSegment;
 }
+
+export interface ParsedTenantStoragePath {
+  collegeId: string;
+  category: UploadCategory;
+  ownerUserId: string;
+  objectName: string;
+}
+
+export function parseTenantStoragePath(objectPath: string): ParsedTenantStoragePath | null {
+  if (!objectPath || objectPath.includes("..") || objectPath.startsWith("/")) {
+    return null;
+  }
+  const segments = objectPath.split("/");
+  if (segments.length !== 4) {
+    return null;
+  }
+  const [collegeId, categoryRaw, ownerUserId, objectName] = segments;
+  if (
+    !collegeId ||
+    !UUID_REGEX.test(collegeId) ||
+    !categoryRaw ||
+    !(ALLOWED_UPLOAD_CATEGORIES as readonly string[]).includes(categoryRaw) ||
+    !ownerUserId ||
+    !UUID_REGEX.test(ownerUserId) ||
+    !objectName ||
+    !/^[0-9a-f-]+\.(jpg|png|webp|pdf)$/i.test(objectName)
+  ) {
+    return null;
+  }
+
+  return {
+    collegeId,
+    category: categoryRaw as UploadCategory,
+    ownerUserId,
+    objectName,
+  };
+}

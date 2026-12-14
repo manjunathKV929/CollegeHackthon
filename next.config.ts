@@ -1,22 +1,13 @@
 import type { NextConfig } from "next";
+import { buildCspHeader } from "./lib/security/csp";
 
-export const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-  "object-src 'none'",
-  "img-src 'self' data: blob: https:",
-  "style-src 'self' 'unsafe-inline'",
-  "script-src 'self' 'unsafe-inline'",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
-].join("; ");
+export const CONTENT_SECURITY_POLICY = buildCspHeader();
 
 export function buildSecurityHeaders(isProd = process.env.NODE_ENV === "production") {
   const headers = [
     {
       key: "Content-Security-Policy",
-      value: CONTENT_SECURITY_POLICY,
+      value: buildCspHeader({ isProd }),
     },
     {
       key: "X-Content-Type-Options",

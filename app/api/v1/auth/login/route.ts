@@ -1,6 +1,11 @@
 import { NextRequest } from "next/server";
 import { ApiError, handleRouteError } from "@/lib/http/errors";
-import { assertSupabaseReady, enforceRateLimit, parseValidatedJson } from "@/lib/http/request";
+import {
+  assertSameOriginMutation,
+  assertSupabaseReady,
+  enforceRateLimitAsync,
+  parseValidatedJson,
+} from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { logServerEvent } from "@/lib/observability/logger";
 import { resolveRequestId } from "@/lib/observability/request-id";
@@ -12,10 +17,11 @@ export async function POST(request: NextRequest) {
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
-    enforceRateLimit(request, "auth.login", AUTH_RATE_LIMIT);
+    assertSameOriginMutation(request);
     assertSupabaseReady();
 
     const body = await parseValidatedJson(request, loginSchema);
+    await enforceRateLimitAsync(request, "auth.login", AUTH_RATE_LIMIT, body.email);
     const supabase = await createSupabaseServerClient();
 
     const { data, error } = await supabase.auth.signInWithPassword({

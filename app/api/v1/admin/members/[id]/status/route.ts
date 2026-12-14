@@ -37,6 +37,16 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 
     assertCollegePermission(tenant, "college.membership.decide", { scopeType: "college" });
 
+    const result = await decideCollegeMembership({
+      supabase,
+      tenant,
+      membershipId,
+      decision: body.decision,
+      assignedRole: body.assignedRole,
+      reason: body.reason,
+      requestId,
+    });
+
     if (body.departmentId !== undefined && body.departmentId !== null) {
       const { data: dept } = await supabase
         .from("departments")
@@ -53,22 +63,20 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         });
       }
 
-      await supabase
+      const { error: deptUpdErr } = await supabase
         .from("college_memberships")
         .update({ department_id: body.departmentId })
         .eq("id", membershipId)
         .eq("college_id", tenant.collegeId);
-    }
 
-    const result = await decideCollegeMembership({
-      supabase,
-      tenant,
-      membershipId,
-      decision: body.decision,
-      assignedRole: body.assignedRole,
-      reason: body.reason,
-      requestId,
-    });
+      if (deptUpdErr) {
+        throw new ApiError({
+          code: "INTERNAL_ERROR",
+          message: "Unable to update member department assignment.",
+          status: 500,
+        });
+      }
+    }
 
     return jsonSuccess(result, { requestId });
   } catch (error) {

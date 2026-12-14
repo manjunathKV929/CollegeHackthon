@@ -148,7 +148,105 @@ export async function acceptInvitationWithToken(params: {
   requestId: string;
 }): Promise<{ collegeId: string; membershipStatus: string }> {
   const tokenHash = hashOpaqueToken(params.rawToken);
+  const userEmail = params.user.email?.trim().toLowerCase() ?? "";
 
+  if (!userEmail) {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message: "Sign in with an institutional email address to accept invitations.",
+      status: 403,
+    });
+  }
+
+  if (typeof params.adminClient.rpc === "function") {
+    const { data: rpcRows, error: rpcErr } = await params.adminClient.rpc(
+      "accept_college_invitation",
+      {
+        p_token_hash: tokenHash,
+        p_user_id: params.user.id,
+        p_user_email: userEmail,
+      }
+    );
+
+    if (rpcErr) {
+      const msg = rpcErr.message ?? "";
+      if (msg.includes("INVITATION_NOT_FOUND")) {
+        throw new ApiError({
+          code: "NOT_FOUND",
+          message: "Invitation token is invalid or unavailable.",
+          status: 404,
+        });
+      }
+      if (msg.includes("INVITATION_ALREADY_ACCEPTED")) {
+        throw new ApiError({
+          code: "CONFLICT",
+          message: "This invitation has already been accepted.",
+          status: 409,
+        });
+      }
+      if (msg.includes("INVITATION_EXPIRED")) {
+        throw new ApiError({
+          code: "CONFLICT",
+          message: "This invitation has expired.",
+          status: 409,
+        });
+      }
+      if (msg.includes("INVITATION_EMAIL_MISMATCH")) {
+        throw new ApiError({
+          code: "FORBIDDEN",
+          message: "Sign in with the invited institutional email address to accept.",
+          status: 403,
+        });
+      }
+      if (msg.includes("COLLEGE_NOT_VERIFIED")) {
+        throw new ApiError({
+          code: "FORBIDDEN",
+          message: "This institution is not currently verified for membership.",
+          status: 403,
+        });
+      }
+      if (msg.includes("MEMBER_SUSPENDED_OR_REVOKED")) {
+        throw new ApiError({
+          code: "FORBIDDEN",
+          message: "Suspended or revoked memberships cannot be reactivated via invitation.",
+          status: 403,
+        });
+      }
+      throw new ApiError({
+        code: "INTERNAL_ERROR",
+        message: "Unable to accept invitation.",
+        status: 500,
+      });
+    }
+
+    const row = (Array.isArray(rpcRows) ? rpcRows[0] : rpcRows) as
+      { college_id: string; membership_status: string; intended_role: string } | undefined;
+
+    if (!row) {
+      throw new ApiError({
+        code: "INTERNAL_ERROR",
+        message: "Invitation acceptance returned no membership state.",
+        status: 500,
+      });
+    }
+
+    await recordAuditLog({
+      supabase: params.adminClient,
+      collegeId: row.college_id,
+      actorId: params.user.id,
+      action: "invitation.accepted",
+      targetType: "invitation",
+      targetId: row.college_id,
+      requestId: params.requestId,
+      metadataSafe: {
+        intendedRole: row.intended_role,
+      },
+    });
+
+    return { collegeId: row.college_id, membershipStatus: row.membership_status };
+  }
+
+  // Fallback path for mocked unit tests without .rpc()
   const { data: invitation, error: invError } = await params.adminClient
     .from("invitations")
     .select(
@@ -181,8 +279,7 @@ export async function acceptInvitationWithToken(params: {
     });
   }
 
-  const userEmail = params.user.email?.trim().toLowerCase();
-  if (!userEmail || userEmail !== invitation.email_normalized) {
+  if (userEmail !== invitation.email_normalized) {
     throw new ApiError({
       code: "FORBIDDEN",
       message: "Sign in with the invited institutional email address to accept.",
@@ -206,7 +303,41 @@ export async function acceptInvitationWithToken(params: {
     });
   }
 
-  // Upsert active college membership
+  const { data: existingMem } = await params.adminClient
+    .from("college_memberships")
+    .select("status")
+    .eq("college_id", collegeId)
+    .eq("user_id", params.user.id)
+    .maybeSingle();
+
+  if (existingMem && (existingMem.status === "suspended" || existingMem.status === "revoked")) {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message: "Suspended or revoked memberships cannot be reactivated via invitation.",
+      status: 403,
+    });
+  }
+
+  // Claim invitation BEFORE creating/updating membership
+  const { data: updatedInv, error: acceptErr } = await params.adminClient
+    .from("invitations")
+    .update({
+      accepted_at: new Date().toISOString(),
+      accepted_by: params.user.id,
+    })
+    .eq("id", invitation.id)
+    .is("accepted_at", null)
+    .select("id")
+    .maybeSingle();
+
+  if (acceptErr || !updatedInv) {
+    throw new ApiError({
+      code: "CONFLICT",
+      message: "Invitation could not be finalized because it was already accepted.",
+      status: 409,
+    });
+  }
+
   const { error: memError } = await params.adminClient.from("college_memberships").upsert(
     {
       college_id: collegeId,
@@ -227,7 +358,6 @@ export async function acceptInvitationWithToken(params: {
     });
   }
 
-  // Resolve system role id
   const { data: roleRow } = await params.adminClient
     .from("roles")
     .select("id, scope_type")
@@ -236,33 +366,20 @@ export async function acceptInvitationWithToken(params: {
     .maybeSingle();
 
   if (roleRow) {
-    await params.adminClient.from("user_role_assignments").insert({
+    const { error: roleErr } = await params.adminClient.from("user_role_assignments").insert({
       college_id: collegeId,
       user_id: params.user.id,
       role_id: roleRow.id,
       scope_type: roleRow.scope_type === "platform" ? "college" : roleRow.scope_type,
       granted_by: params.user.id,
     });
-  }
-
-  // Mark invitation accepted atomically (guard accepted_at IS NULL)
-  const { data: updatedInv, error: acceptErr } = await params.adminClient
-    .from("invitations")
-    .update({
-      accepted_at: new Date().toISOString(),
-      accepted_by: params.user.id,
-    })
-    .eq("id", invitation.id)
-    .is("accepted_at", null)
-    .select("id")
-    .maybeSingle();
-
-  if (acceptErr || !updatedInv) {
-    throw new ApiError({
-      code: "CONFLICT",
-      message: "Invitation could not be finalized because it was already accepted.",
-      status: 409,
-    });
+    if (roleErr && roleErr.code !== "23505") {
+      throw new ApiError({
+        code: "INTERNAL_ERROR",
+        message: "Failed to assign institutional role.",
+        status: 500,
+      });
+    }
   }
 
   await recordAuditLog({

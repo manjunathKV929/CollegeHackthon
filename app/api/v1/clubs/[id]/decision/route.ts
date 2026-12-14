@@ -1,13 +1,13 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { handleRouteError } from "@/lib/http/errors";
+import { ApiError, handleRouteError } from "@/lib/http/errors";
 import { assertSupabaseReady, enforceRateLimit, parseValidatedJson } from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { resolveRequestId } from "@/lib/observability/request-id";
 import { WRITE_RATE_LIMIT } from "@/lib/security/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { hasAnyScopePermission } from "@/modules/authorization/permissions";
 import {
-  assertCollegePermission,
   requireAuthenticatedUser,
   resolveActiveTenantContext,
 } from "@/modules/authorization/service";
@@ -34,7 +34,20 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       requestedCollegeSlug: request.headers.get("x-college-slug"),
     });
 
-    assertCollegePermission(tenant, "club.approve");
+    if (
+      !hasAnyScopePermission({
+        membershipStatus: tenant.membershipStatus,
+        collegeStatus: tenant.collegeStatus,
+        grants: tenant.grants,
+        permission: "club.approve",
+      })
+    ) {
+      throw new ApiError({
+        code: "FORBIDDEN",
+        message: "You do not have permission to review club proposals.",
+        status: 403,
+      });
+    }
 
     const updated = await decideClubProposal({
       supabase,

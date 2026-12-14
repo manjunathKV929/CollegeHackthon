@@ -1,8 +1,14 @@
 import { NextRequest } from "next/server";
 import { handleRouteError } from "@/lib/http/errors";
-import { assertSupabaseReady, parseValidatedJson } from "@/lib/http/request";
+import {
+  assertSameOriginMutation,
+  assertSupabaseReady,
+  enforceRateLimitAsync,
+  parseValidatedJson,
+} from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { resolveRequestId } from "@/lib/observability/request-id";
+import { WRITE_RATE_LIMIT } from "@/lib/security/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requireAuthenticatedUser } from "@/modules/authorization/service";
 import { updateProfileSchema } from "@/modules/identity/schemas";
@@ -26,10 +32,12 @@ export async function PATCH(request: NextRequest) {
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
+    assertSameOriginMutation(request);
     assertSupabaseReady();
     const body = await parseValidatedJson(request, updateProfileSchema);
     const supabase = await createSupabaseServerClient();
     const user = await requireAuthenticatedUser(supabase);
+    await enforceRateLimitAsync(request, "me.update", WRITE_RATE_LIMIT, user.id);
 
     await updateOwnProfile({
       supabase,

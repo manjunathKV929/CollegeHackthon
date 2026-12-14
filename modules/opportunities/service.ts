@@ -1,7 +1,9 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isSupabaseAdminConfigured } from "@/lib/env.server";
 import { ApiError } from "@/lib/http/errors";
 import { encodeCursor, type CursorPayload } from "@/lib/http/pagination";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasGrantedPermission } from "@/modules/authorization/permissions";
 import { recordAuditLog, type TenantContext } from "@/modules/authorization/service";
 import { dispatchTenantNotifications } from "@/modules/notifications/service";
@@ -81,11 +83,19 @@ export async function listOpportunities(params: {
   limit: number;
   cursor: CursorPayload | null;
 }): Promise<{ items: OpportunityRecord[]; nextCursor: string | null }> {
-  // Server-side expiration sweep on read (never rely on browser timers)
-  if (typeof params.supabase.rpc === "function") {
-    await params.supabase.rpc("expire_due_opportunities", {
+  // Server-side expiration sweep on read via service role (RPC locked down from authenticated users)
+  const rpcClient = isSupabaseAdminConfigured() ? createSupabaseAdminClient() : params.supabase;
+  if (typeof rpcClient.rpc === "function") {
+    const { error: expireErr } = await rpcClient.rpc("expire_due_opportunities", {
       target_college_id: params.tenant.collegeId,
     });
+    if (expireErr) {
+      throw new ApiError({
+        code: "INTERNAL_ERROR",
+        message: "Unable to refresh opportunity expiration states.",
+        status: 500,
+      });
+    }
   }
 
   const canApprove = hasGrantedPermission({

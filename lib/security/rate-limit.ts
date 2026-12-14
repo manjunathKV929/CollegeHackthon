@@ -14,16 +14,34 @@ interface BucketEntry {
   resetAtMs: number;
 }
 
+const MAX_IN_MEMORY_BUCKETS = 10_000;
+
 /**
- * In-memory sliding window limiter suitable for single-instance development
- * and unit testing. Phase 7 swaps/augments with distributed store if scaled horizontally.
+ * Bounded in-memory sliding window fallback used in local dev/unit tests when
+ * the distributed Supabase rate-limit RPC is unavailable.
  */
 export class InMemoryRateLimiter {
   private readonly buckets = new Map<string, BucketEntry>();
 
+  private prune(nowMs: number): void {
+    for (const [key, entry] of this.buckets.entries()) {
+      if (entry.resetAtMs <= nowMs) {
+        this.buckets.delete(key);
+      }
+    }
+    while (this.buckets.size >= MAX_IN_MEMORY_BUCKETS) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
+  }
+
   check(key: string, config: RateLimitConfig, nowMs = Date.now()): RateLimitResult {
     const existing = this.buckets.get(key);
     if (!existing || existing.resetAtMs <= nowMs) {
+      if (this.buckets.size >= MAX_IN_MEMORY_BUCKETS) {
+        this.prune(nowMs);
+      }
       this.buckets.set(key, {
         count: 1,
         resetAtMs: nowMs + config.windowMs,
@@ -68,11 +86,34 @@ export const WRITE_RATE_LIMIT: RateLimitConfig = {
   maxRequests: 20,
 };
 
+export const READ_RATE_LIMIT: RateLimitConfig = {
+  windowMs: 60_000,
+  maxRequests: 60,
+};
+
+/**
+ * Resolves client IP while avoiding spoofable client-prepended X-Forwarded-For values.
+ * Prefers platform-verified single-client headers, then the rightmost proxy-appended hop.
+ */
 export function extractClientIp(headers: Headers): string {
+  const platformIp =
+    headers.get("cf-connecting-ip")?.trim() ||
+    headers.get("x-vercel-forwarded-for")?.split(",").pop()?.trim() ||
+    headers.get("x-real-ip")?.trim();
+  if (platformIp) {
+    return platformIp.slice(0, 64);
+  }
+
   const forwarded = headers.get("x-forwarded-for");
   if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
+    const parts = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const rightmost = parts[parts.length - 1];
+    if (rightmost) {
+      return rightmost.slice(0, 64);
+    }
   }
-  return headers.get("x-real-ip")?.trim() || "unknown";
+  return "unknown";
 }

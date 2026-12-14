@@ -42,3 +42,21 @@ export const acceptInvitationSchema = z
     token: z.string().trim().min(16).max(256),
   })
   .strict();
+
+export const resendVerificationSchema = z
+  .object({
+    email: z.string().trim().email().max(254),
+  })
+  .strict();
+
+export const forgotPasswordSchema = z
+  .object({
+    email: z.string().trim().email().max(254),
+  })
+  .strict();
+
+export const resetPasswordSchema = z
+  .object({
+    password: z.string().min(10, "Password must be at least 10 characters").max(128),
+  })
+  .strict();

@@ -2,8 +2,27 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getPublicEnv, isSupabaseConfigured } from "@/lib/env";
 
-export async function refreshSessionCookie(request: NextRequest): Promise<NextResponse> {
-  let response = NextResponse.next({ request });
+export interface RefreshSessionOptions {
+  requestHeaders?: Headers;
+  responseCsp?: string;
+}
+
+export async function refreshSessionCookie(
+  request: NextRequest,
+  options?: RefreshSessionOptions
+): Promise<NextResponse> {
+  const createNextResponse = () => {
+    const nextResponse = options?.requestHeaders
+      ? NextResponse.next({ request: { headers: options.requestHeaders } })
+      : NextResponse.next({ request });
+
+    if (options?.responseCsp) {
+      nextResponse.headers.set("Content-Security-Policy", options.responseCsp);
+    }
+    return nextResponse;
+  };
+
+  let response = createNextResponse();
 
   if (!isSupabaseConfigured()) {
     return response;
@@ -22,9 +41,15 @@ export async function refreshSessionCookie(request: NextRequest): Promise<NextRe
           for (const { name, value } of cookiesToSet) {
             request.cookies.set(name, value);
           }
-          response = NextResponse.next({ request });
-          for (const { name, value, options } of cookiesToSet) {
-            response.cookies.set(name, value, options);
+          if (options?.requestHeaders) {
+            const updatedCookie = request.headers.get("cookie");
+            if (updatedCookie !== null) {
+              options.requestHeaders.set("cookie", updatedCookie);
+            }
+          }
+          response = createNextResponse();
+          for (const { name, value, options: cookieOptions } of cookiesToSet) {
+            response.cookies.set(name, value, cookieOptions);
           }
         },
       },

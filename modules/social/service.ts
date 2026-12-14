@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/http/errors";
 import { encodeCursor, type CursorPayload } from "@/lib/http/pagination";
 import {
   extractCollegeIdFromStoragePath,
+  parseTenantStoragePath,
   PRIVATE_BUCKET_NAME,
   SIGNED_URL_EXPIRES_SECONDS,
 } from "@/lib/storage/validation";
@@ -536,11 +537,16 @@ export async function createPost(params: {
   };
 }): Promise<{ id: string }> {
   for (const item of params.input.media) {
-    const pathCollegeId = extractCollegeIdFromStoragePath(item.objectPath);
-    if (pathCollegeId !== params.tenant.collegeId) {
+    const parsedPath = parseTenantStoragePath(item.objectPath);
+    if (
+      !parsedPath ||
+      parsedPath.collegeId !== params.tenant.collegeId ||
+      parsedPath.category !== "attachments" ||
+      parsedPath.ownerUserId !== params.tenant.userId
+    ) {
       throw new ApiError({
         code: "FORBIDDEN",
-        message: "Media attachments must belong to your active college storage.",
+        message: "Media attachments must be your own uploaded attachments in this college.",
         status: 403,
       });
     }
@@ -588,7 +594,7 @@ export async function createPost(params: {
   }
 
   if (params.input.media.length > 0) {
-    await params.supabase.from("post_media").insert(
+    const { error: mediaErr } = await params.supabase.from("post_media").insert(
       params.input.media.map((m, idx) => ({
         college_id: params.tenant.collegeId,
         post_id: created.id,
@@ -598,6 +604,14 @@ export async function createPost(params: {
         sort_order: idx,
       }))
     );
+
+    if (mediaErr) {
+      throw new ApiError({
+        code: "INTERNAL_ERROR",
+        message: "Unable to attach post media.",
+        status: 500,
+      });
+    }
   }
 
   return { id: created.id as string };
@@ -656,12 +670,20 @@ export async function removeReaction(params: {
   tenant: TenantContext;
   postId: string;
 }): Promise<void> {
-  await params.supabase
+  const { error } = await params.supabase
     .from("post_reactions")
     .delete()
     .eq("college_id", params.tenant.collegeId)
     .eq("post_id", params.postId)
     .eq("user_id", params.tenant.userId);
+
+  if (error) {
+    throw new ApiError({
+      code: "INTERNAL_ERROR",
+      message: "Unable to remove reaction.",
+      status: 500,
+    });
+  }
 }
 
 export async function listComments(params: {
@@ -880,7 +902,7 @@ export async function blockUser(params: {
     throw new ApiError({ code: "NOT_FOUND", message: "User not found in college.", status: 404 });
   }
 
-  await params.supabase.from("blocks").upsert(
+  const { error: blockErr } = await params.supabase.from("blocks").upsert(
     {
       college_id: params.tenant.collegeId,
       blocker_id: params.tenant.userId,
@@ -888,6 +910,14 @@ export async function blockUser(params: {
     },
     { onConflict: "college_id,blocker_id,blocked_id" }
   );
+
+  if (blockErr) {
+    throw new ApiError({
+      code: "INTERNAL_ERROR",
+      message: "Unable to block user.",
+      status: 500,
+    });
+  }
 
   // Remove any mutual follow relationships within the college
   await params.supabase

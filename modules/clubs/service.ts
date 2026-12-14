@@ -2,8 +2,12 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ApiError } from "@/lib/http/errors";
 import { encodeCursor, type CursorPayload } from "@/lib/http/pagination";
-import { hasGrantedPermission } from "@/modules/authorization/permissions";
-import { recordAuditLog, type TenantContext } from "@/modules/authorization/service";
+import { hasAnyScopePermission, hasGrantedPermission } from "@/modules/authorization/permissions";
+import {
+  assertCollegePermission,
+  recordAuditLog,
+  type TenantContext,
+} from "@/modules/authorization/service";
 
 export type ClubStatus =
   "draft" | "pending_approval" | "changes_requested" | "approved" | "rejected" | "archived";
@@ -139,7 +143,7 @@ export async function listClubs(params: {
   limit: number;
   cursor: CursorPayload | null;
 }): Promise<{ items: ClubRecord[]; nextCursor: string | null }> {
-  const canApproveClubs = hasGrantedPermission({
+  const canApproveClubs = hasAnyScopePermission({
     membershipStatus: params.tenant.membershipStatus,
     collegeStatus: params.tenant.collegeStatus,
     grants: params.tenant.grants,
@@ -401,7 +405,7 @@ export async function submitClubProposal(params: {
 }): Promise<ClubRecord> {
   const { data: existing, error: fetchErr } = await params.supabase
     .from("clubs")
-    .select("id, created_by, status")
+    .select("id, created_by, department_id, status")
     .eq("college_id", params.tenant.collegeId)
     .eq("id", params.clubId)
     .maybeSingle();
@@ -467,7 +471,7 @@ export async function decideClubProposal(params: {
 }): Promise<ClubRecord> {
   const { data: existing, error: fetchErr } = await params.supabase
     .from("clubs")
-    .select("id, created_by, status")
+    .select("id, created_by, department_id, status")
     .eq("college_id", params.tenant.collegeId)
     .eq("id", params.clubId)
     .maybeSingle();
@@ -475,6 +479,14 @@ export async function decideClubProposal(params: {
   if (fetchErr || !existing) {
     throw new ApiError({ code: "NOT_FOUND", message: "Club not found.", status: 404 });
   }
+
+  assertCollegePermission(
+    params.tenant,
+    "club.approve",
+    existing.department_id
+      ? { scopeType: "department", scopeId: existing.department_id as string }
+      : { scopeType: "college" }
+  );
 
   const nextStatus: ClubStatus =
     params.decision === "approve"

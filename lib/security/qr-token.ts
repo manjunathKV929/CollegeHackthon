@@ -18,11 +18,14 @@ export type QrTokenPayload = z.infer<typeof qrPayloadSchema>;
 const DEFAULT_QR_TTL_SECONDS = 900; // 15 minutes
 
 function resolveSigningKey(overrideSecret?: string): Buffer {
+  const dedicatedSecret = overrideSecret ?? process.env.QR_SIGNING_SECRET;
   const rawSecret =
-    overrideSecret ?? process.env.QR_SIGNING_SECRET ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.NODE_ENV === "production"
+      ? dedicatedSecret
+      : (dedicatedSecret ?? process.env.SUPABASE_SERVICE_ROLE_KEY);
 
   if (!rawSecret || rawSecret.length < 16) {
-    throw new Error("QR signing key material is not configured.");
+    throw new Error("QR_SIGNING_SECRET is required and must be at least 16 characters.");
   }
 
   return crypto.createHmac("sha256", rawSecret).update("campusly:qr:v1").digest();

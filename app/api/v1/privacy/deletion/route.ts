@@ -68,6 +68,7 @@ export async function DELETE(request: NextRequest) {
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
+    enforceRateLimit(request, "privacy.deletion.cancel", WRITE_RATE_LIMIT);
     assertSupabaseReady();
     const supabase = await createSupabaseServerClient();
     const user = await requireAuthenticatedUser(supabase);

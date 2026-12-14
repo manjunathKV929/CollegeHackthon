@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { ApiError, handleRouteError } from "@/lib/http/errors";
-import { assertSupabaseReady, parseValidatedJson } from "@/lib/http/request";
+import { assertSupabaseReady, enforceRateLimit, parseValidatedJson } from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { resolveRequestId } from "@/lib/observability/request-id";
+import { WRITE_RATE_LIMIT } from "@/lib/security/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   requireAuthenticatedUser,
@@ -17,6 +18,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
+    enforceRateLimit(request, "social.follow_decision", WRITE_RATE_LIMIT);
     assertSupabaseReady();
     const { id } = await context.params;
     const followerId = uuidSchema.parse(id);

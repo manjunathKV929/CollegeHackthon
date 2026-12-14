@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { handleRouteError } from "@/lib/http/errors";
-import { assertSupabaseReady } from "@/lib/http/request";
+import { assertSupabaseReady, enforceRateLimit } from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { resolveRequestId } from "@/lib/observability/request-id";
+import { WRITE_RATE_LIMIT } from "@/lib/security/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   requireAuthenticatedUser,
@@ -17,6 +18,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
+    enforceRateLimit(request, "social.unreact", WRITE_RATE_LIMIT);
     assertSupabaseReady();
     const { id } = await context.params;
     const postId = uuidSchema.parse(id);

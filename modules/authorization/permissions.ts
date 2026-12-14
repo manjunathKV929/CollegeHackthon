@@ -55,6 +55,7 @@ export interface TargetScope {
 /**
  * Pure deny-by-default authorization evaluator.
  * Requires active membership in a verified college plus a matching unrevoked grant.
+ * When `targetScope` is omitted, ONLY college-wide grants match so department/club grants never escalate.
  */
 export function hasGrantedPermission(params: {
   membershipStatus: MembershipStatus;
@@ -75,12 +76,12 @@ export function hasGrantedPermission(params: {
       continue;
     }
 
-    if (!params.targetScope) {
+    if (grant.scopeType === "college") {
       return true;
     }
 
-    if (grant.scopeType === "college") {
-      return true;
+    if (!params.targetScope) {
+      continue;
     }
 
     if (
@@ -92,4 +93,23 @@ export function hasGrantedPermission(params: {
   }
 
   return false;
+}
+
+/**
+ * Navigation/UI helper checking whether the member holds a permission in ANY active scope
+ * (college, department, or club). Never use as an authorization guard on cross-scope mutations.
+ */
+export function hasAnyScopePermission(params: {
+  membershipStatus: MembershipStatus;
+  collegeStatus: CollegeStatus;
+  grants: readonly ScopedRoleGrant[];
+  permission: PermissionKey;
+}): boolean {
+  if (params.membershipStatus !== "active" || params.collegeStatus !== "verified") {
+    return false;
+  }
+
+  return params.grants.some(
+    (grant) => grant.revokedAt === null && grant.permissions.includes(params.permission)
+  );
 }

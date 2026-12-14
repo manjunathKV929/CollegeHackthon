@@ -4,8 +4,12 @@ import { ApiError } from "@/lib/http/errors";
 import { encodeCursor, type CursorPayload } from "@/lib/http/pagination";
 import { signEventQrToken, verifyEventQrToken } from "@/lib/security/qr-token";
 import { generateOpaqueToken, hashOpaqueToken } from "@/lib/security/tokens";
-import { hasGrantedPermission } from "@/modules/authorization/permissions";
-import { recordAuditLog, type TenantContext } from "@/modules/authorization/service";
+import { hasAnyScopePermission, hasGrantedPermission } from "@/modules/authorization/permissions";
+import {
+  assertCollegePermission,
+  recordAuditLog,
+  type TenantContext,
+} from "@/modules/authorization/service";
 
 export type EventStatus =
   | "draft"
@@ -119,7 +123,7 @@ export async function listEvents(params: {
   limit: number;
   cursor: CursorPayload | null;
 }): Promise<{ items: EventRecord[]; nextCursor: string | null }> {
-  const canReview = hasGrantedPermission({
+  const canReview = hasAnyScopePermission({
     membershipStatus: params.tenant.membershipStatus,
     collegeStatus: params.tenant.collegeStatus,
     grants: params.tenant.grants,
@@ -597,6 +601,14 @@ export async function decideEventApproval(params: {
     throw new ApiError({ code: "NOT_FOUND", message: "Event not found.", status: 404 });
   }
 
+  assertCollegePermission(
+    params.tenant,
+    "event.approve",
+    existing.department_id
+      ? { scopeType: "department", scopeId: existing.department_id as string }
+      : { scopeType: "college" }
+  );
+
   const nextStatus: EventStatus =
     params.decision === "approve"
       ? "approved"
@@ -670,7 +682,9 @@ export async function publishEvent(params: {
     collegeStatus: params.tenant.collegeStatus,
     grants: params.tenant.grants,
     permission: "event.publish",
-    targetScope: mapped.clubId ? { scopeType: "club", scopeId: mapped.clubId } : undefined,
+    targetScope: mapped.clubId
+      ? { scopeType: "club", scopeId: mapped.clubId }
+      : { scopeType: "college" },
   });
 
   if (!hasPublishPerm) {

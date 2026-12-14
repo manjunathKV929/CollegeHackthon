@@ -5,7 +5,7 @@ import { AppShell, type NavItem } from "@/components/layout/app-shell";
 import { buttonVariants } from "@/components/ui/button";
 import { isSupabaseConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { hasGrantedPermission } from "@/modules/authorization/permissions";
+import { hasAnyScopePermission } from "@/modules/authorization/permissions";
 import { resolveActiveTenantContext } from "@/modules/authorization/service";
 
 const ADMIN_NAV_ITEMS: NavItem[] = [
@@ -54,6 +54,8 @@ export default async function AdminLayout({
     [
       "college.update",
       "department.manage",
+      "club.approve",
+      "event.approve",
       "college.membership.read",
       "college.role.assign",
       "college.audit.read",
@@ -61,7 +63,7 @@ export default async function AdminLayout({
       "opportunity.approve",
     ] as const
   ).some((permission) =>
-    hasGrantedPermission({
+    hasAnyScopePermission({
       membershipStatus: tenant.membershipStatus,
       collegeStatus: tenant.collegeStatus,
       grants: tenant.grants,

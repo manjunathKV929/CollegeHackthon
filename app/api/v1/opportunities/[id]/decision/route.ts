@@ -35,7 +35,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       requestedCollegeSlug: request.headers.get("x-college-slug"),
     });
 
-    assertCollegePermission(tenant, "opportunity.approve");
+    assertCollegePermission(tenant, "opportunity.approve", { scopeType: "college" });
 
     const adminClient = createSupabaseAdminClient();
     const updated = await decideOpportunity({

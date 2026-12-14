@@ -414,6 +414,64 @@ describe("Live PostgreSQL RLS two-tenant isolation (College A vs College B)", ()
           .select("id")
           .eq("college_id", COLLEGE_A_ID);
         expect(certsReadByB).toEqual([]);
+
+        // 14. Remediation Phase 2: Locked audit_logs, cross-tenant RPCs, follows self-accept & club self-activation
+        const { error: forgedAuditError } = await clientA.from("audit_logs").insert({
+          college_id: COLLEGE_A_ID,
+          actor_id: userAId,
+          action: "forged.admin.event",
+          target_type: "user",
+          target_id: userAId,
+          request_id: "forged",
+        });
+        expect(forgedAuditError).not.toBeNull();
+
+        const { error: crossTenantExpireError } = await clientA.rpc("expire_due_opportunities", {
+          target_college_id: null,
+        });
+        expect(crossTenantExpireError).not.toBeNull();
+
+        await admin.from("follows").insert({
+          college_id: COLLEGE_A_ID,
+          follower_id: userAId,
+          followed_id: userA2Id,
+          status: "pending",
+        });
+        const { data: selfAcceptedFollow } = await clientA
+          .from("follows")
+          .update({ status: "accepted" })
+          .eq("college_id", COLLEGE_A_ID)
+          .eq("follower_id", userAId)
+          .eq("followed_id", userA2Id)
+          .select("id");
+        expect(selfAcceptedFollow).toEqual([]);
+
+        const { data: clubA } = await admin
+          .from("clubs")
+          .insert({
+            college_id: COLLEGE_A_ID,
+            name: `Locked Club ${suffix}`,
+            slug: `locked-club-${suffix}`,
+            created_by: userA2Id,
+            status: "approved",
+            membership_policy: "approval_required",
+          })
+          .select("id")
+          .single();
+        await admin.from("club_memberships").insert({
+          college_id: COLLEGE_A_ID,
+          club_id: clubA!.id,
+          user_id: userAId,
+          status: "pending",
+        });
+        const { data: selfActivatedClub } = await clientA
+          .from("club_memberships")
+          .update({ status: "active" })
+          .eq("college_id", COLLEGE_A_ID)
+          .eq("club_id", clubA!.id)
+          .eq("user_id", userAId)
+          .select("id");
+        expect(selfActivatedClub).toEqual([]);
       } finally {
         await admin.auth.admin.deleteUser(userA2Id);
       }

@@ -5,7 +5,7 @@ import { AppShell, type NavItem } from "@/components/layout/app-shell";
 import { buttonVariants } from "@/components/ui/button";
 import { isSupabaseConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { hasGrantedPermission } from "@/modules/authorization/permissions";
+import { hasAnyScopePermission } from "@/modules/authorization/permissions";
 import { resolveActiveTenantContext } from "@/modules/authorization/service";
 
 const FACULTY_NAV_ITEMS: NavItem[] = [
@@ -43,7 +43,7 @@ export default async function FacultyLayout({
   const canAccessFaculty = (
     ["opportunity.create", "announcement.create", "event.approve"] as const
   ).some((permission) =>
-    hasGrantedPermission({
+    hasAnyScopePermission({
       membershipStatus: tenant.membershipStatus,
       collegeStatus: tenant.collegeStatus,
       grants: tenant.grants,

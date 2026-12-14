@@ -1,6 +1,12 @@
 import { NextRequest } from "next/server";
+import { getPublicEnv } from "@/lib/env";
 import { ApiError, handleRouteError } from "@/lib/http/errors";
-import { assertSupabaseReady, enforceRateLimit, parseValidatedJson } from "@/lib/http/request";
+import {
+  assertSameOriginMutation,
+  assertSupabaseReady,
+  enforceRateLimitAsync,
+  parseValidatedJson,
+} from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { logServerEvent } from "@/lib/observability/logger";
 import { resolveRequestId } from "@/lib/observability/request-id";
@@ -12,16 +18,20 @@ export async function POST(request: NextRequest) {
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
-    enforceRateLimit(request, "auth.signup", AUTH_RATE_LIMIT);
+    assertSameOriginMutation(request);
     assertSupabaseReady();
 
     const body = await parseValidatedJson(request, signupSchema);
+    await enforceRateLimitAsync(request, "auth.signup", AUTH_RATE_LIMIT, body.email);
+
     const supabase = await createSupabaseServerClient();
+    const appOrigin = getPublicEnv().NEXT_PUBLIC_APP_URL.replace(/\/+$/, "");
 
     const { data, error } = await supabase.auth.signUp({
       email: body.email,
       password: body.password,
       options: {
+        emailRedirectTo: `${appOrigin}/auth/callback?next=/onboarding`,
         data: {
           display_name: body.displayName,
         },
@@ -42,17 +52,27 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Supabase returns obfuscated user with empty identities when email already exists under confirmations
+    const isObfuscatedExisting =
+      Boolean(data.user) &&
+      Array.isArray(data.user?.identities) &&
+      data.user.identities.length === 0;
+
     logServerEvent({
       level: "info",
       event: "auth.signup_succeeded",
       requestId,
-      metadata: { userId: data.user?.id ?? null },
+      metadata: {
+        userId: isObfuscatedExisting ? null : (data.user?.id ?? null),
+        sessionActive: Boolean(data.session),
+      },
     });
 
     return jsonSuccess(
       {
-        userId: data.user?.id ?? null,
+        userId: isObfuscatedExisting ? null : (data.user?.id ?? null),
         sessionActive: Boolean(data.session),
+        verificationRequired: !data.session,
       },
       { status: 201, requestId }
     );

@@ -1,11 +1,14 @@
 import "server-only";
+import dns from "node:dns/promises";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isSupabaseAdminConfigured } from "@/lib/env.server";
 import { ApiError } from "@/lib/http/errors";
 import {
   generateOpaqueToken,
   hashInstitutionalIdentifier,
   hashOpaqueToken,
 } from "@/lib/security/tokens";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { recordAuditLog, type TenantContext } from "@/modules/authorization/service";
 
 export async function createCollegeApplication(params: {
@@ -51,11 +54,25 @@ export async function createCollegeApplication(params: {
   }
 
   if (params.input.initialDomain) {
-    await params.supabase.from("college_domains").insert({
+    const domainWriter = isSupabaseAdminConfigured()
+      ? createSupabaseAdminClient()
+      : params.supabase;
+    const { error: domErr } = await domainWriter.from("college_domains").insert({
       college_id: college.id,
       domain: params.input.initialDomain,
       status: "pending",
     });
+
+    if (domErr) {
+      throw new ApiError({
+        code: domErr.code === "23505" ? "CONFLICT" : "INTERNAL_ERROR",
+        message:
+          domErr.code === "23505"
+            ? "This initial domain is already registered."
+            : "Unable to register initial college domain.",
+        status: domErr.code === "23505" ? 409 : 500,
+      });
+    }
   }
 
   await recordAuditLog({
@@ -178,6 +195,8 @@ export async function requestCollegeMembership(params: {
   supabase: SupabaseClient;
   adminClient: SupabaseClient;
   userId: string;
+  userEmail?: string | null;
+  emailConfirmed?: boolean;
   requestId: string;
   input: {
     collegeSlug: string;
@@ -187,10 +206,10 @@ export async function requestCollegeMembership(params: {
     academicYear?: string;
   };
 }): Promise<{ id: string; collegeId: string; status: string }> {
-  // Lookup verified college by slug via server admin lookup (returns only id/status, never private records)
+  // Lookup verified college by slug & signup_policy via server admin lookup
   const { data: college, error: collegeErr } = await params.adminClient
     .from("colleges")
-    .select("id, status")
+    .select("id, status, signup_policy")
     .eq("slug", params.input.collegeSlug)
     .eq("status", "verified")
     .maybeSingle();
@@ -200,6 +219,52 @@ export async function requestCollegeMembership(params: {
       code: "NOT_FOUND",
       message: "Verified college was not found.",
       status: 404,
+    });
+  }
+
+  const signupPolicy = (college.signup_policy as string | undefined) ?? "invitation_only";
+  if (signupPolicy === "invitation_only") {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message: "This college only accepts members via institutional invitation.",
+      status: 403,
+    });
+  }
+
+  if (params.emailConfirmed === false) {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message: "Please verify your email address before requesting college access.",
+      status: 403,
+    });
+  }
+
+  const normalizedEmail = params.userEmail?.trim().toLowerCase() ?? "";
+  const emailDomain = normalizedEmail.includes("@") ? normalizedEmail.split("@")[1] : "";
+  if (!emailDomain) {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message: "An institutional email address is required to request membership.",
+      status: 403,
+    });
+  }
+
+  const { data: verifiedDomain } = await params.adminClient
+    .from("college_domains")
+    .select("id")
+    .eq("college_id", college.id)
+    .eq("domain", emailDomain)
+    .eq("status", "verified")
+    .maybeSingle();
+
+  if (!verifiedDomain) {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message:
+        signupPolicy === "both"
+          ? "Your email domain is not verified for this college. Please accept an institutional invitation instead."
+          : "Your email domain is not verified for self-service access to this college.",
+      status: 403,
     });
   }
 
@@ -243,6 +308,14 @@ export async function requestCollegeMembership(params: {
   };
 }
 
+const MEMBERSHIP_TRANSITIONS: Record<string, readonly string[]> = {
+  pending: ["approve", "reject", "revoke"],
+  active: ["suspend", "revoke"],
+  suspended: ["reactivate", "revoke"],
+  rejected: [],
+  revoked: [],
+};
+
 export async function decideCollegeMembership(params: {
   supabase: SupabaseClient;
   tenant: TenantContext;
@@ -265,6 +338,16 @@ export async function decideCollegeMembership(params: {
       code: "NOT_FOUND",
       message: "Membership record not found in your college.",
       status: 404,
+    });
+  }
+
+  const currentStatus = target.status as string;
+  const allowedDecisions = MEMBERSHIP_TRANSITIONS[currentStatus] ?? [];
+  if (!allowedDecisions.includes(params.decision)) {
+    throw new ApiError({
+      code: "CONFLICT",
+      message: `Cannot ${params.decision} a membership currently in '${currentStatus}' state.`,
+      status: 409,
     });
   }
 
@@ -297,9 +380,14 @@ export async function decideCollegeMembership(params: {
     });
   }
 
-  if (params.decision === "approve") {
+  if (params.decision === "approve" || params.decision === "reactivate") {
     const roleName =
-      params.assignedRole ?? (target.membership_type === "faculty" ? "faculty" : "student");
+      params.assignedRole ??
+      (target.membership_type === "faculty"
+        ? "faculty"
+        : target.membership_type === "admin"
+          ? "college_admin"
+          : "student");
 
     const { data: roleRow } = await params.supabase
       .from("roles")
@@ -310,21 +398,50 @@ export async function decideCollegeMembership(params: {
       .maybeSingle();
 
     if (roleRow) {
-      await params.supabase.from("user_role_assignments").insert({
+      const { error: grantErr } = await params.supabase.from("user_role_assignments").insert({
         college_id: params.tenant.collegeId,
         user_id: target.user_id,
         role_id: roleRow.id,
         scope_type: "college",
         granted_by: params.tenant.userId,
       });
+
+      if (grantErr && grantErr.code !== "23505") {
+        throw new ApiError({
+          code: "INTERNAL_ERROR",
+          message: "Unable to assign member role.",
+          status: 500,
+        });
+      }
     }
   } else if (nextStatus === "revoked" || nextStatus === "suspended") {
-    await params.supabase
+    const { error: revokeErr } = await params.supabase
       .from("user_role_assignments")
       .update({ revoked_at: new Date().toISOString() })
       .eq("college_id", params.tenant.collegeId)
       .eq("user_id", target.user_id)
       .is("revoked_at", null);
+
+    if (revokeErr) {
+      throw new ApiError({
+        code: "INTERNAL_ERROR",
+        message: "Unable to revoke member role grants.",
+        status: 500,
+      });
+    }
+
+    if (isSupabaseAdminConfigured()) {
+      const adminClient = createSupabaseAdminClient();
+      const { data: remainingActive } = await adminClient
+        .from("college_memberships")
+        .select("id")
+        .eq("user_id", target.user_id)
+        .eq("status", "active")
+        .limit(1);
+      if (!remainingActive || remainingActive.length === 0) {
+        await adminClient.auth.admin.signOut(target.user_id as string);
+      }
+    }
   }
 
   await recordAuditLog({
@@ -405,16 +522,53 @@ export async function createCollegeInvitation(params: {
   };
 }
 
+export type DnsTxtResolver = (hostname: string) => Promise<string[][]>;
+
+async function verifyAuthoritativeDnsTxt(params: {
+  domain: string;
+  expectedHash: string;
+  dnsTxtResolver?: DnsTxtResolver;
+}): Promise<boolean> {
+  const resolver = params.dnsTxtResolver ?? dns.resolveTxt;
+  const verificationHost = `_campusly-verify.${params.domain}`;
+
+  let txtRecords: string[][];
+  try {
+    txtRecords = await resolver(verificationHost);
+  } catch {
+    return false;
+  }
+
+  for (const chunks of txtRecords) {
+    const joined = chunks.join("").trim();
+    const tokenCandidate = joined.startsWith("campusly-verification=")
+      ? joined.slice("campusly-verification=".length).trim()
+      : joined;
+    if (tokenCandidate && hashOpaqueToken(tokenCandidate) === params.expectedHash) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export async function manageDomainVerification(params: {
   supabase: SupabaseClient;
   tenant: TenantContext;
   requestId: string;
+  dnsTxtResolver?: DnsTxtResolver;
   input: {
     domain: string;
     action: "issue_challenge" | "confirm_verification";
     challengeToken?: string;
   };
-}): Promise<{ domain: string; status: string; challengeToken?: string }> {
+}): Promise<{
+  domain: string;
+  status: string;
+  challengeToken?: string;
+  dnsRecordHost?: string;
+  dnsRecordValue?: string;
+}> {
   if (params.input.action === "issue_challenge") {
     const rawChallenge = generateOpaqueToken(24);
     const tokenHash = hashOpaqueToken(rawChallenge);
@@ -451,18 +605,11 @@ export async function manageDomainVerification(params: {
       domain: params.input.domain,
       status: "pending",
       challengeToken: rawChallenge,
+      dnsRecordHost: `_campusly-verify.${params.input.domain}`,
+      dnsRecordValue: `campusly-verification=${rawChallenge}`,
     };
   }
 
-  if (!params.input.challengeToken) {
-    throw new ApiError({
-      code: "VALIDATION_ERROR",
-      message: "Verification token is required to confirm domain ownership.",
-      status: 422,
-    });
-  }
-
-  const submittedHash = hashOpaqueToken(params.input.challengeToken);
   const { data: domainRow, error: lookupErr } = await params.supabase
     .from("college_domains")
     .select("id, verification_token_hash")
@@ -470,10 +617,35 @@ export async function manageDomainVerification(params: {
     .eq("domain", params.input.domain)
     .maybeSingle();
 
-  if (lookupErr || !domainRow || domainRow.verification_token_hash !== submittedHash) {
+  if (lookupErr || !domainRow || !domainRow.verification_token_hash) {
     throw new ApiError({
       code: "FORBIDDEN",
-      message: "Domain verification challenge did not match.",
+      message: "No active domain verification challenge exists for this domain.",
+      status: 403,
+    });
+  }
+
+  if (
+    params.input.challengeToken &&
+    hashOpaqueToken(params.input.challengeToken) !== domainRow.verification_token_hash
+  ) {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message: "Submitted challenge token does not match the active domain challenge.",
+      status: 403,
+    });
+  }
+
+  const dnsVerified = await verifyAuthoritativeDnsTxt({
+    domain: params.input.domain,
+    expectedHash: domainRow.verification_token_hash as string,
+    dnsTxtResolver: params.dnsTxtResolver,
+  });
+
+  if (!dnsVerified) {
+    throw new ApiError({
+      code: "FORBIDDEN",
+      message: `DNS TXT verification failed. Publish TXT record _campusly-verify.${params.input.domain} before confirming.`,
       status: 403,
     });
   }

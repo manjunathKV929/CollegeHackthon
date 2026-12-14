@@ -6,8 +6,17 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { isSupabaseConfigured } from "@/lib/env";
 
-export default function LoginPage(): React.JSX.Element {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ error?: string }>;
+}): Promise<React.JSX.Element> {
   const supabaseConfigured = isSupabaseConfigured();
+  const resolved = searchParams ? await searchParams : undefined;
+  const initialError =
+    resolved?.error === "verification_failed"
+      ? "Email verification link is invalid or expired. Request a new link below."
+      : null;
 
   return (
     <main
@@ -22,7 +31,7 @@ export default function LoginPage(): React.JSX.Element {
             </span>
             <span>CAMPUSLY</span>
           </Link>
-          <Badge tone="primary">Phase 1 Identity</Badge>
+          <Badge tone="primary">Campus Access</Badge>
         </div>
 
         <Card>
@@ -38,7 +47,7 @@ export default function LoginPage(): React.JSX.Element {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <AuthForm supabaseConfigured={supabaseConfigured} />
+            <AuthForm supabaseConfigured={supabaseConfigured} initialError={initialError} />
             <div className="pt-1">
               <Link href="/" className={buttonVariants({ variant: "ghost", size: "sm" })}>
                 <ArrowLeft className="h-4 w-4" />

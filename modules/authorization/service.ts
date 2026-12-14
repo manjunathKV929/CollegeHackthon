@@ -1,6 +1,8 @@
 import "server-only";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { isSupabaseAdminConfigured } from "@/lib/env.server";
 import { ApiError } from "@/lib/http/errors";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   hasGrantedPermission,
   type CollegeStatus,
@@ -244,7 +246,10 @@ export async function recordAuditLog(params: {
   requestId: string;
   metadataSafe?: Record<string, string | number | boolean | null>;
 }): Promise<void> {
-  const { error } = await params.supabase.from("audit_logs").insert({
+  // Write audit records via privileged service role in live environments because direct
+  // authenticated INSERTs on audit_logs are locked down by RLS.
+  const writer = isSupabaseAdminConfigured() ? createSupabaseAdminClient() : params.supabase;
+  const { error } = await writer.from("audit_logs").insert({
     college_id: params.collegeId,
     actor_id: params.actorId,
     action: params.action,

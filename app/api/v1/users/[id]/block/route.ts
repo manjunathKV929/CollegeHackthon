@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { handleRouteError } from "@/lib/http/errors";
+import { ApiError, handleRouteError } from "@/lib/http/errors";
 import { assertSupabaseReady, enforceRateLimit } from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { resolveRequestId } from "@/lib/observability/request-id";
@@ -42,6 +42,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
+    enforceRateLimit(request, "social.unblock", WRITE_RATE_LIMIT);
     assertSupabaseReady();
     const { id } = await context.params;
     const targetUserId = uuidSchema.parse(id);
@@ -54,12 +55,20 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
       requestedCollegeSlug: request.headers.get("x-college-slug"),
     });
 
-    await supabase
+    const { error } = await supabase
       .from("blocks")
       .delete()
       .eq("college_id", tenant.collegeId)
       .eq("blocker_id", tenant.userId)
       .eq("blocked_id", targetUserId);
+
+    if (error) {
+      throw new ApiError({
+        code: "INTERNAL_ERROR",
+        message: "Unable to unblock user.",
+        status: 500,
+      });
+    }
 
     return jsonSuccess({ blocked: false }, { requestId });
   } catch (error) {

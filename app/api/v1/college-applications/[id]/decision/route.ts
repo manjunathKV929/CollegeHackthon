@@ -1,9 +1,15 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { handleRouteError } from "@/lib/http/errors";
-import { assertSupabaseReady, parseValidatedJson } from "@/lib/http/request";
+import {
+  assertSameOriginMutation,
+  assertSupabaseReady,
+  enforceRateLimitAsync,
+  parseValidatedJson,
+} from "@/lib/http/request";
 import { jsonSuccess } from "@/lib/http/response";
 import { resolveRequestId } from "@/lib/observability/request-id";
+import { WRITE_RATE_LIMIT } from "@/lib/security/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requireAuthenticatedUser, requirePlatformOperator } from "@/modules/authorization/service";
@@ -16,6 +22,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   const requestId = resolveRequestId(request.headers.get("x-request-id"));
 
   try {
+    assertSameOriginMutation(request);
     assertSupabaseReady();
     const { id } = await context.params;
     const collegeId = uuidSchema.parse(id);
@@ -23,6 +30,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const body = await parseValidatedJson(request, collegeApplicationDecisionSchema);
     const supabase = await createSupabaseServerClient();
     const user = await requireAuthenticatedUser(supabase);
+    await enforceRateLimitAsync(
+      request,
+      "college_applications.decision",
+      WRITE_RATE_LIMIT,
+      user.id
+    );
     await requirePlatformOperator(supabase, user);
 
     const adminClient = createSupabaseAdminClient();
